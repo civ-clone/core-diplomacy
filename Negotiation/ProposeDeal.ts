@@ -32,16 +32,20 @@ export interface ProposeDealOptions {
 
 export interface IProposeDeal extends IProposal {
   about(): IProposal | null;
+  answering(): Accept | null;
+  assertAnswer(resolution: Resolution): void;
   deal(): Deal | null;
   manner(): DealManner;
+  isReady(accept: Accept): boolean;
   settle(accept: Accept): Promise<DealFailure | null>;
   settled(): Deal | null;
 }
 
-// The answer each proposal is being settled for, and how that comes out. Not saved: a meeting ends in the turn it starts.
-const settling = new WeakMap<
+// The Accept each proposal is being answered with, and the deal it is settled on once it is. Not saved: a meeting ends
+//  in the turn it starts.
+const claims = new WeakMap<
   ProposeDeal,
-  { accept: Accept; outcome: Promise<Deal | DealFailure> }
+  { accept: Accept; outcome: Promise<Deal | DealFailure>; settled: Deal | null }
 >();
 
 /**
@@ -93,79 +97,111 @@ export class ProposeDeal extends Proposal implements IProposeDeal {
     return this._settled ?? null;
   }
 
-  /**
-   * Makes the deal `accept` agrees to ready to be carried out (`core-deal`'s `settle`), before the answer is recorded.
-   *  Answers `null`, or why it can't be. Once for each answer, however often it is asked, and for one answer only.
-   */
-  async settle(accept: Accept): Promise<DealFailure | null> {
-    const outcome = await this._settle(accept);
-
-    return outcome instanceof DealFailure ? outcome : null;
+  /** The Accept it is being answered with, while that is settled and carried out: for a rule that asks a player to pick. */
+  answering(): Accept | null {
+    return claims.get(this)?.accept ?? null;
   }
 
   /**
-   * Accepting carries out what was settled for that answer, if it still can be. If it can't, the resolution is `Lapsed`
-   *  and nothing else happens. An answer that wasn't settled is settled first, but by then whoever runs the meeting may
-   *  have recorded it as accepted: `answer` settles, then records. A deal is answered once.
+   * Throws if `resolution` can't be its answer: it is another proposal's, or its own player's, or this is answered or
+   *  being answered already. Call it before recording an answer. Any answer will do where there is no deal.
    */
-  async resolve(resolution: Resolution): Promise<void> {
+  assertAnswer(resolution: Resolution): void {
     if (this.deal() === null) {
-      return super.resolve(resolution);
+      return;
     }
-
-    this._assertUnanswered(resolution);
-
-    if (!(resolution instanceof Accept)) {
-      return super.resolve(resolution);
-    }
-
-    const outcome = await this._settle(resolution);
-
-    this._assertUnanswered(resolution);
 
     if (
-      outcome instanceof DealFailure ||
-      // Something may have changed since it was settled.
-      checkDeal(outcome, this.ruleRegistry(), this) !== null
+      resolution.proposal() !== this ||
+      !resolution.for().includes(this.by())
     ) {
-      return super.resolve(
-        new Lapsed(resolution.by(), this, this.ruleRegistry())
-      );
+      throw new TypeError('A deal is answered by the player it was put to.');
     }
 
-    this._resolution = resolution;
-    this._settled = outcome;
-
-    await Promise.all(this.ruleRegistry().process(BeforeCarriedOut, this));
-
-    await carryOut(outcome, this.ruleRegistry(), this);
-
-    return super.resolve(resolution);
-  }
-
-  private _assertUnanswered(resolution: Resolution): void {
-    const answer = settling.get(this)?.accept;
+    const accept = this.answering();
 
     if (
       this.resolved() ||
-      // Only the fall through of the answer being settled may take its place.
-      (answer !== undefined &&
-        answer !== resolution &&
+      // Only its falling through takes the place of the answer it is being settled for.
+      (accept !== null &&
+        accept !== resolution &&
         !(resolution instanceof Lapsed))
     ) {
       throw new TypeError('A deal is answered once.');
     }
   }
 
-  private _settle(accept: Accept): Promise<Deal | DealFailure> {
-    this._assertUnanswered(accept);
+  /** Whether `accept` has been settled, and its deal could still be carried out now. */
+  isReady(accept: Accept): boolean {
+    const claim = claims.get(this);
 
-    const under = settling.get(this),
-      deal = accept.deal() ?? this.deal();
+    return (
+      claim !== undefined &&
+      claim.accept === accept &&
+      claim.settled !== null &&
+      checkDeal(claim.settled, this.ruleRegistry(), this) === null
+    );
+  }
 
-    if (under !== undefined) {
-      return under.outcome;
+  /**
+   * Makes the deal `accept` agrees to ready to be carried out (`core-deal`'s `settle`), before the answer is recorded.
+   *  Answers `null`, or why it can't be. Once for each answer, however often it is asked, and for one answer only. If it
+   *  throws, as where a player's client has gone, nothing has been answered and it can be again.
+   */
+  async settle(accept: Accept): Promise<DealFailure | null> {
+    this.assertAnswer(accept);
+
+    const claim = claims.get(this),
+      outcome = await (claim ? claim.outcome : this._claim(accept));
+
+    return outcome instanceof DealFailure ? outcome : null;
+  }
+
+  /**
+   * Accepting carries out what was settled for that answer, if it still can be. If it can't, the resolution is `Lapsed`
+   *  and nothing is given. An answer that wasn't settled is settled first, but by then whoever runs the meeting may have
+   *  recorded it as accepted: `answer` settles, then records. A deal is answered once.
+   */
+  async resolve(resolution: Resolution): Promise<void> {
+    this.assertAnswer(resolution);
+
+    if (this.deal() === null || !(resolution instanceof Accept)) {
+      return super.resolve(resolution);
     }
+
+    // Nothing is waited for between checking a settled deal and giving its first term, unless a rule asks for it, and
+    //  then it is checked again: two meetings could otherwise spend the same gold.
+    if (!this.isReady(resolution)) {
+      await this.settle(resolution);
+
+      this.assertAnswer(resolution);
+
+      if (!this.isReady(resolution)) {
+        return this._lapse(resolution);
+      }
+    }
+
+    this._resolution = resolution;
+
+    const before = this.ruleRegistry().process(BeforeCarriedOut, this);
+
+    if (before.length > 0) {
+      await Promise.all(before);
+
+      if (!this.isReady(resolution)) {
+        return this._lapse(resolution);
+      }
+    }
+
+    this._settled = claims.get(this)!.settled!;
+
+    await carryOut(this._settled, this.ruleRegistry(), this);
+
+    return super.resolve(resolution);
+  }
+
+  private _claim(accept: Accept): Promise<Deal | DealFailure> {
+    const deal = accept.deal() ?? this.deal();
 
     if (deal === null) {
       throw new TypeError('There is no deal to settle.');
@@ -173,11 +209,35 @@ export class ProposeDeal extends Proposal implements IProposeDeal {
 
     this._assertBetween(deal);
 
-    const outcome = settle(deal, this.ruleRegistry(), this);
+    const claim = {
+      accept,
+      // Not before the claim is made, as the rules it asks could answer too.
+      outcome: Promise.resolve()
+        .then(() => settle(deal, this.ruleRegistry(), this))
+        .then(
+          (outcome) => {
+            if (outcome instanceof Deal) {
+              claim.settled = outcome;
+            }
 
-    settling.set(this, { accept, outcome });
+            return outcome;
+          },
+          (error) => {
+            claims.delete(this);
 
-    return outcome;
+            throw error;
+          }
+        ),
+      settled: null as Deal | null,
+    };
+
+    claims.set(this, claim);
+
+    return claim.outcome;
+  }
+
+  private _lapse(accept: Accept): Promise<void> {
+    return super.resolve(new Lapsed(accept.by(), this, this.ruleRegistry()));
   }
 
   private _assertBetween(deal: Deal | null): void {

@@ -37,12 +37,25 @@ class FavourTerm extends Term {
   }
 }
 
+// What a promise rejects with, or null.
+const failure = (given: Promise<unknown>): Promise<unknown> =>
+  given.then(
+    () => null,
+    (error) => error
+  );
+
 // Two players in a meeting, in a game with favours to give, which writes down everything that happens in `log`. Nobody
 //  can give a favour called 'lost'.
 const meeting = () => {
   const ruleRegistry = new RuleRegistry(),
     log: string[] = [],
-    note = (text: string) => new Effect(async () => void log.push(text)),
+    // Waits first, so anything that doesn't wait for it runs before it.
+    note = (text: string) =>
+      new Effect(async () => {
+        await new Promise((resolve) => setImmediate(resolve));
+
+        log.push(text);
+      }),
     by = new Player(ruleRegistry),
     other = new Player(ruleRegistry),
     negotiation = new Negotiation(by, other, ruleRegistry),
@@ -238,29 +251,181 @@ describe('ProposeDeal', (): void => {
         propose,
         ruleRegistry,
       } = meeting(),
-      failing = (given: Promise<unknown>) =>
-        given.then(
-          () => null,
-          (error) => error
-        ),
       proposal = propose(new Deal(by, other, favour('seat'))),
       [first, second] = await Promise.all([
-        failing(answer(accept(proposal), ruleRegistry)),
-        failing(answer(accept(proposal), ruleRegistry)),
+        failure(answer(accept(proposal), ruleRegistry)),
+        failure(answer(accept(proposal), ruleRegistry)),
       ]);
 
     expect(first).null;
     expect(second).instanceof(TypeError);
-    expect(await failing(answer(accept(proposal), ruleRegistry))).instanceof(
+    expect(await failure(answer(accept(proposal), ruleRegistry))).instanceof(
       TypeError
     );
     expect(
-      await failing(
+      await failure(
         proposal.resolve(new Decline(other, proposal, ruleRegistry))
       )
     ).instanceof(TypeError);
     expect(log).eql(['Accept', 'before', 'seat', 'resolved', 'accepted']);
     expect(negotiation.interactions()).length(1);
+  });
+
+  it('is answered once however it was answered, with nothing more recorded', async (): Promise<void> => {
+    const {
+        accept,
+        by,
+        favour,
+        log,
+        negotiation,
+        other,
+        propose,
+        ruleRegistry,
+      } = meeting(),
+      decline = (proposal: ProposeDeal) =>
+        new Decline(other, proposal, ruleRegistry),
+      declined = propose(new Deal(by, other, favour('seat'))),
+      twice = propose(new Deal(by, other, favour('wave'))),
+      given = accept(twice);
+
+    await answer(decline(declined), ruleRegistry);
+    expect(await failure(answer(accept(declined), ruleRegistry))).instanceof(
+      TypeError
+    );
+    expect(negotiation.interactions()).length(1);
+    log.splice(0);
+
+    const results = await Promise.all([
+      failure(twice.resolve(given)),
+      failure(twice.resolve(given)),
+    ]);
+
+    expect(results.filter((result) => result !== null)).length(1);
+    expect(log.filter((entry) => entry === 'wave')).length(1);
+  });
+
+  it('can’t be refused while someone is picking, or by a rule as it is settled', async (): Promise<void> => {
+    const { accept, by, log, negotiation, other, propose, ruleRegistry } =
+        meeting(),
+      proposal = propose(
+        new Deal(by, other, new OpenTerm(other, by, [FavourTerm], by))
+      ),
+      failures: unknown[] = [];
+
+    ruleRegistry.register(
+      new TermPicked(
+        new Effect(async (term: OpenTerm, choices: Term[]): Promise<Term> => {
+          for (const other of [
+            new Decline(proposal.players()[1], proposal, ruleRegistry),
+            accept(proposal),
+          ]) {
+            failures.push(await failure(answer(other, ruleRegistry)));
+          }
+
+          return choices[0];
+        })
+      )
+    );
+
+    await answer(accept(proposal), ruleRegistry);
+
+    expect(failures).length(2);
+    failures.forEach((error) => expect(error).instanceof(TypeError));
+    expect(negotiation.interactions()).length(1);
+    expect(log).eql(['Accept', 'before', 'left', 'resolved', 'accepted']);
+  });
+
+  it('can be answered again when whoever was to pick couldn’t be asked', async (): Promise<void> => {
+    const { accept, by, log, negotiation, other, propose, ruleRegistry } =
+        meeting(),
+      proposal = propose(
+        new Deal(by, other, new OpenTerm(other, by, [FavourTerm], by))
+      ),
+      gone = new TermPicked(
+        new Effect(async (): Promise<Term> => {
+          throw new Error('The client has gone.');
+        })
+      );
+
+    ruleRegistry.register(gone);
+
+    expect(
+      ((await failure(answer(accept(proposal), ruleRegistry))) as Error).message
+    ).equal('The client has gone.');
+    expect(negotiation.interactions()).length(0);
+    expect(proposal.answering()).null;
+
+    ruleRegistry.unregister(gone);
+    await answer(accept(proposal), ruleRegistry);
+
+    expect(log).eql(['Accept', 'before', 'left', 'resolved', 'accepted']);
+  });
+
+  it('is answered by the player it was put to, with its own answer', async (): Promise<void> => {
+    const { accept, by, favour, log, other, propose, ruleRegistry } = meeting(),
+      deal = () => new Deal(by, other, favour('seat')),
+      [one, two] = [propose(deal()), propose(deal())];
+
+    expect(
+      await failure(answer(new Accept(by, one, ruleRegistry), ruleRegistry))
+    ).instanceof(TypeError);
+    expect(await failure(two.resolve(accept(one)))).instanceof(TypeError);
+    expect(log).eql([]);
+  });
+
+  it('never gives what another deal has just used up', async (): Promise<void> => {
+    const { accept, by, favour, log, other, propose, ruleRegistry } = meeting(),
+      deals = [1, 2].map(() => propose(new Deal(by, other, favour('seat'))));
+
+    // One seat between the two.
+    ruleRegistry.register(
+      new TermValid(new Effect((): boolean => !log.includes('seat')))
+    );
+
+    const answers = await Promise.all(
+      deals.map((proposal) => answer(accept(proposal), ruleRegistry))
+    );
+
+    expect(log.filter((entry) => entry === 'seat')).length(1);
+    expect(answers.map((given) => given instanceof Lapsed)).eql([false, true]);
+    expect(deals.map((proposal) => proposal.resolution())).eql(answers);
+  });
+
+  it('isn’t recorded as accepted if it can’t be carried out any more', async (): Promise<void> => {
+    const {
+        accept,
+        by,
+        favour,
+        log,
+        negotiation,
+        other,
+        propose,
+        ruleRegistry,
+      } = meeting(),
+      proposal = propose(new Deal(by, other, favour('seat'))),
+      given = accept(proposal);
+
+    expect(await proposal.settle(given)).null;
+
+    ruleRegistry.register(new TermValid(new Effect((): boolean => false)));
+
+    expect(await answer(given, ruleRegistry)).instanceof(Lapsed);
+    expect(negotiation.interactions()).length(1);
+    expect(negotiation.interactions()[0]).instanceof(Lapsed);
+    expect(log).eql(['Lapsed']);
+  });
+
+  it('lapses if what comes before it uses up what it gives', async (): Promise<void> => {
+    const { accept, by, favour, log, other, propose, ruleRegistry } = meeting(),
+      proposal = propose(new Deal(by, other, favour('seat')));
+
+    ruleRegistry.register(
+      new TermValid(new Effect((): boolean => !log.includes('before')))
+    );
+
+    expect(await answer(accept(proposal), ruleRegistry)).instanceof(Lapsed);
+    expect(log).eql(['Accept', 'before']);
+    expect(proposal.settled()).null;
   });
 
   it('asks once for what is left open, however often it is settled', async (): Promise<void> => {
@@ -275,6 +440,7 @@ describe('ProposeDeal', (): void => {
         new Effect((term: OpenTerm, choices: Term[], deal, putAs): Term => {
           log.push('asked');
           expect(putAs).equal(proposal);
+          expect(proposal.answering()).equal(given);
 
           return choices[1];
         })

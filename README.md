@@ -47,6 +47,7 @@ Contains base entities for basic diplomacy.
 
 - `BeforeCarriedOut` - fired for a `ProposeDeal` that has been accepted, before its terms are carried out. The order is
   `BeforeCarriedOut`, the terms, `Resolved`, then `Accepted`. None of the rules for answers hear of a `Lapsed` one.
+  If one of these waits, the deal is checked again after it, and can still lapse.
 
 Whoever runs a `Negotiation` should answer its proposals with `answer` (`Negotiation/answer`), which settles a deal before
 recording that it was accepted. A player who settles on a different deal from the one put says so on the `Accept`. A

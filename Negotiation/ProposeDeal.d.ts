@@ -23,8 +23,11 @@ export interface ProposeDealOptions {
 }
 export interface IProposeDeal extends IProposal {
   about(): IProposal | null;
+  answering(): Accept | null;
+  assertAnswer(resolution: Resolution): void;
   deal(): Deal | null;
   manner(): DealManner;
+  isReady(accept: Accept): boolean;
   settle(accept: Accept): Promise<DealFailure | null>;
   settled(): Deal | null;
 }
@@ -52,19 +55,29 @@ export declare class ProposeDeal extends Proposal implements IProposeDeal {
   manner(): DealManner;
   /** The deal that was carried out when this was accepted, with every term said exactly. */
   settled(): Deal | null;
+  /** The Accept it is being answered with, while that is settled and carried out: for a rule that asks a player to pick. */
+  answering(): Accept | null;
+  /**
+   * Throws if `resolution` can't be its answer: it is another proposal's, or its own player's, or this is answered or
+   *  being answered already. Call it before recording an answer. Any answer will do where there is no deal.
+   */
+  assertAnswer(resolution: Resolution): void;
+  /** Whether `accept` has been settled, and its deal could still be carried out now. */
+  isReady(accept: Accept): boolean;
   /**
    * Makes the deal `accept` agrees to ready to be carried out (`core-deal`'s `settle`), before the answer is recorded.
-   *  Answers `null`, or why it can't be. Once for each answer, however often it is asked, and for one answer only.
+   *  Answers `null`, or why it can't be. Once for each answer, however often it is asked, and for one answer only. If it
+   *  throws, as where a player's client has gone, nothing has been answered and it can be again.
    */
   settle(accept: Accept): Promise<DealFailure | null>;
   /**
    * Accepting carries out what was settled for that answer, if it still can be. If it can't, the resolution is `Lapsed`
-   *  and nothing else happens. An answer that wasn't settled is settled first, but by then whoever runs the meeting may
-   *  have recorded it as accepted: `answer` settles, then records. A deal is answered once.
+   *  and nothing is given. An answer that wasn't settled is settled first, but by then whoever runs the meeting may have
+   *  recorded it as accepted: `answer` settles, then records. A deal is answered once.
    */
   resolve(resolution: Resolution): Promise<void>;
-  private _assertUnanswered;
-  private _settle;
+  private _claim;
+  private _lapse;
   private _assertBetween;
 }
 export default ProposeDeal;
