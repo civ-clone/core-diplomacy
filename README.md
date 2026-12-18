@@ -6,6 +6,8 @@ Contains base entities for basic diplomacy.
 - `Declaration` for tracking persistent state between `Player`s.
 - `Expiry` for terminating `Declaration`s based on the current `Turn`.
 - `Proposal` for handling a decision within a `Negotiation`.
+- `ProposeDeal` for putting a `Deal` (`core-deal`) to the other player: an offer, a request, a demand or a notice. Its
+  terms are carried out when it's accepted. `Lapsed` is the resolution of one that was accepted but couldn't be.
 - `Resolution` for resolving `Proposal`s.
 - `Negotiation` for tracking chains of `Proposal`s. Either player may open one: the first player it's made with is its
   `initiator()`, and the other answers.
@@ -42,6 +44,13 @@ Contains base entities for basic diplomacy.
 - `Accepted`/`Declined` - fired after the `Resolved` effects, when the `Resolution` was an `Accept` or a `Decline`. Like
   `Resolved`, they're awaited, so a handler that throws or rejects rejects `resolve`. They're heard for every proposal
   resolved that way, the opening `Initiate` included, so a rule that means one kind of proposal checks its class.
+
+- `BeforeCarriedOut` - fired for a `ProposeDeal` that has been accepted, before its terms are carried out. The order is
+  `BeforeCarriedOut`, the terms, `Resolved`, then `Accepted`. None of the rules for answers hear of a `Lapsed` one.
+
+Whoever runs a `Negotiation` should answer its proposals with `answer` (`Negotiation/answer`), which settles a deal before
+recording that it was accepted. A player who settles on a different deal from the one put says so on the `Accept`. A
+notice isn't carried out by itself: whoever runs the meeting has it accepted as it is put.
 
 ### For `Attitude` and `Reputation`
 

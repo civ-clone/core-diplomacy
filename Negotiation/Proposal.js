@@ -6,6 +6,7 @@ const RuleRegistry_1 = require("@civ-clone/core-rule/RuleRegistry");
 const Accept_1 = require("../Proposal/Accept");
 const Accepted_1 = require("../Rules/Proposal/Accepted");
 const Decline_1 = require("../Proposal/Decline");
+const Lapsed_1 = require("../Proposal/Lapsed");
 const Declined_1 = require("../Rules/Proposal/Declined");
 const Step_1 = require("../Rules/Negotiation/Step");
 const Resolved_1 = require("../Rules/Proposal/Resolved");
@@ -23,6 +24,10 @@ class Proposal extends Action_1.Action {
     }
     async resolve(resolution) {
         this._resolution = resolution;
+        // No rule for answers hears of a deal that fell through.
+        if (resolution instanceof Lapsed_1.default) {
+            return;
+        }
         await Promise.all(this.ruleRegistry().process(Resolved_1.default, resolution, this));
         // Once its effects have happened: an accepted proposal has been carried out by the time `Accepted` is heard.
         //  `Acknowledge` and `Abstain` are neither.

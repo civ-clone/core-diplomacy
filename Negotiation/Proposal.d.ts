@@ -10,7 +10,7 @@ export interface IProposal extends IAction {
   resolved(): boolean;
 }
 export declare class Proposal extends Action implements IProposal {
-  private _resolution;
+  protected _resolution: Resolution | null;
   constructor(
     by: Player,
     negotiation: Negotiation,
