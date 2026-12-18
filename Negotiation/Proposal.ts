@@ -8,6 +8,7 @@ import Negotiation from '../Negotiation';
 import Accept from '../Proposal/Accept';
 import Accepted from '../Rules/Proposal/Accepted';
 import Decline from '../Proposal/Decline';
+import Lapsed from '../Proposal/Lapsed';
 import Declined from '../Rules/Proposal/Declined';
 import Step from '../Rules/Negotiation/Step';
 import Resolved from '../Rules/Proposal/Resolved';
@@ -21,7 +22,7 @@ export interface IProposal extends IAction {
 }
 
 export class Proposal extends Action implements IProposal {
-  private _resolution: Resolution | null = null;
+  protected _resolution: Resolution | null = null;
 
   constructor(
     by: Player,
@@ -46,6 +47,11 @@ export class Proposal extends Action implements IProposal {
 
   async resolve(resolution: Resolution): Promise<void> {
     this._resolution = resolution;
+
+    // No rule for answers hears of a deal that fell through.
+    if (resolution instanceof Lapsed) {
+      return;
+    }
 
     await Promise.all(
       this.ruleRegistry().process(Resolved, resolution, this as Proposal)
