@@ -3,6 +3,7 @@ import { IProposal, Proposal } from './Proposal';
 import { RuleRegistry } from '@civ-clone/core-rule/RuleRegistry';
 import Accept from '../Proposal/Accept';
 import Deal from '@civ-clone/core-deal/Deal';
+import Lapsed from '../Proposal/Lapsed';
 import Negotiation from '../Negotiation';
 import Player from '@civ-clone/core-player/Player';
 import Resolution from '../Proposal/Resolution';
@@ -22,12 +23,15 @@ export interface ProposeDealOptions {
   manner?: DealManner;
 }
 export interface IProposeDeal extends IProposal {
+  abandon(resolution: Resolution): Promise<void>;
   about(): IProposal | null;
   answering(): Accept | null;
   assertAnswer(resolution: Resolution): void;
+  claim(resolution: Resolution): void;
   deal(): Deal | null;
   manner(): DealManner;
   isReady(accept: Accept): boolean;
+  lapse(accept: Accept): Lapsed;
   settle(accept: Accept): Promise<DealFailure | null>;
   settled(): Deal | null;
 }
@@ -58,10 +62,20 @@ export declare class ProposeDeal extends Proposal implements IProposeDeal {
   /** The Accept it is being answered with, while that is settled and carried out: for a rule that asks a player to pick. */
   answering(): Accept | null;
   /**
-   * Throws if `resolution` can't be its answer: it is another proposal's, or its own player's, or this is answered or
-   *  being answered already. Call it before recording an answer. Any answer will do where there is no deal.
+   * Throws if `resolution` can't be its answer: it is another proposal's, or a player's it wasn't put to, or this is
+   *  answered or being answered already, or it agrees to a deal that has the player who put this giving something they
+   *  didn't put down. With no deal any answer will do, but for one that says which deal it agrees to.
    */
   assertAnswer(resolution: Resolution): void;
+  /** Takes `resolution` as its one answer, before anything is done about it. Throws if it can't be. */
+  claim(resolution: Resolution): void;
+  /**
+   * For when something throws before any of the deal is given. If `resolution` was recorded, the deal has lapsed, as the
+   *  meeting has its answer. If it wasn't, nothing was answered, and it can be again.
+   */
+  abandon(resolution: Resolution): Promise<void>;
+  /** What to record or resolve in place of `accept`, where its deal can't be carried out. */
+  lapse(accept: Accept): Lapsed;
   /** Whether `accept` has been settled, and its deal could still be carried out now. */
   isReady(accept: Accept): boolean;
   /**
@@ -74,10 +88,12 @@ export declare class ProposeDeal extends Proposal implements IProposeDeal {
    * Accepting carries out what was settled for that answer, if it still can be. If it can't, the resolution is `Lapsed`
    *  and nothing is given. An answer that wasn't settled is settled first, but by then whoever runs the meeting may have
    *  recorded it as accepted: `answer` settles, then records. A deal is answered once.
+   *
+   * If a rule throws before anything is given, it is `abandon`ed. One that throws as the deal is carried out stops it
+   *  there, with what went before already given, and it is still answered.
    */
   resolve(resolution: Resolution): Promise<void>;
-  private _claim;
-  private _lapse;
+  private _resolveDeal;
   private _assertBetween;
 }
 export default ProposeDeal;
