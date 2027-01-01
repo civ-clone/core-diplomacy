@@ -2,12 +2,14 @@ import {
   EntityRegistry,
   IEntityRegistry,
 } from '@civ-clone/core-registry/EntityRegistry';
+import { Declaration, IDeclaration } from './Declaration';
 import { Interaction, IInteraction } from './Interaction';
 import Player from '@civ-clone/core-player/Player';
 
 export interface IInteractionRegistry extends IEntityRegistry<IInteraction> {
   getByPlayer(player: Player): IInteraction[];
   getByPlayers(...players: Player[]): IInteraction[];
+  getDeclarationsByPlayers(...players: Player[]): IDeclaration[];
 }
 
 // The same players, in any order and counted once, give the same key, as `isBetween` compares them as a set.
@@ -26,6 +28,14 @@ export class InteractionRegistry
     playersKey(interaction.players())
   );
 
+  // Talks are kept for good and declarations are few, so what stands between two players is read from these alone.
+  private _declarationsByPlayers = this.index(
+    (interaction: IInteraction): string | null =>
+      interaction instanceof Declaration
+        ? playersKey(interaction.players())
+        : null
+  );
+
   constructor() {
     super(Interaction);
   }
@@ -38,6 +48,13 @@ export class InteractionRegistry
 
   getByPlayers(...players: Player[]): IInteraction[] {
     return this._byPlayers.get(playersKey(players));
+  }
+
+  /** The declarations between exactly `players`, in the order they were made: `getByPlayers` without the talks. */
+  getDeclarationsByPlayers(...players: Player[]): IDeclaration[] {
+    return this._declarationsByPlayers.get(
+      playersKey(players)
+    ) as IDeclaration[];
   }
 }
 

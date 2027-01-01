@@ -83,6 +83,35 @@ describe('InteractionRegistry', (): void => {
     expect(interactionRegistry.getByPlayers()).to.deep.equal([none]);
   });
 
+  it('should find only the declarations between the players given, in order', (): void => {
+    const { a, b, c, between, interactionRegistry } = setUp(),
+      declare = (...players: Player[]): Declaration =>
+        new Declaration(...players, new RuleRegistry(), new Turn()),
+      [first, second, other] = [declare(a, b), declare(b, a), declare(a, c)];
+
+    interactionRegistry.register(
+      between(a, b),
+      first,
+      other,
+      between(b, a),
+      second
+    );
+
+    expect(interactionRegistry.getDeclarationsByPlayers(b, a)).to.deep.equal([
+      first,
+      second,
+    ]);
+
+    interactionRegistry.unregister(first);
+
+    expect(interactionRegistry.getDeclarationsByPlayers(a, b)).to.deep.equal([
+      second,
+    ]);
+    expect(interactionRegistry.getDeclarationsByPlayers(b, c)).to.deep.equal(
+      []
+    );
+  });
+
   it('should find a `Declaration` between the players it was made for', (): void => {
     const { a, b, interactionRegistry } = setUp(),
       declaration = new Declaration(a, b, new RuleRegistry(), new Turn());
